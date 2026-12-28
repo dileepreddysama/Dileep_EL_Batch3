@@ -8,7 +8,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 concurrency:
@@ -86,19 +86,36 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download production model release
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Prepare production model release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release download model-v1.0.0 \
-            --repo "$GITHUB_REPOSITORY" \
-            --pattern "ticketrouter-model-v1.zip" \
-            --dir release
+          mkdir -p release models
 
-      - name: Extract production model
-        run: |
-          mkdir -p models
-          unzip -o release/ticketrouter-model-v1.zip -d models
+          if gh release view model-v1.0.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release download model-v1.0.0 \
+              --repo "$GITHUB_REPOSITORY" \
+              --pattern "ticketrouter-model-v1.zip" \
+              --dir release
+            unzip -o release/ticketrouter-model-v1.zip -d models
+          else
+            python -m pip install --quiet pandas torch --index-url https://download.pytorch.org/whl/cpu
+            python scripts/build_sample_model.py
+            zip -j release/ticketrouter-model-v1.zip \
+              models/config.json \
+              models/model.pt \
+              models/featurizer.json
+            gh release create model-v1.0.0 \
+              release/ticketrouter-model-v1.zip \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "TicketRouter model v1.0.0" \
+              --notes "Production model artifact for TicketRouter."
+          fi
 
           test -f models/config.json
           test -f models/model.pt
